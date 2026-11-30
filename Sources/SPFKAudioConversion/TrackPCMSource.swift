@@ -3,6 +3,7 @@
 import AVFoundation
 import Foundation
 import SPFKAudioBase
+import SPFKBase
 import SPFKVideo
 
 /// Chooses the decoder for one audio track of a file, when `ExtAudioFile` cannot reach it.
@@ -11,9 +12,12 @@ public enum TrackPCMSource {
     ///
     /// `ExtAudioFile` reads only the first audio track, and opens neither Ogg, Matroska nor MXF. A
     /// selection naming the first track, or one the file does not carry, is the ordinary read.
+    ///
+    /// - Parameter admission: how an asset reader's blocking reads are admitted (MXF, a second track).
     public static func source(
         for url: URL,
-        audioTrack: AudioTrackDescription.ID?
+        audioTrack: AudioTrackDescription.ID?,
+        admission: BlockingCallAdmission = .limited
     ) async throws -> (any SeekablePCMSource)? {
         let fileType = AudioFileType(pathExtension: url.pathExtension)
 
@@ -26,13 +30,13 @@ public enum TrackPCMSource {
         }
 
         if fileType?.isAVAudioFileReadable == false {
-            return try await AVAssetReaderPCMSource(url: url, audioTrack: audioTrack)
+            return try await AVAssetReaderPCMSource(url: url, audioTrack: audioTrack, admission: admission)
         }
 
         guard let audioTrack,
               await AVURLAsset(url: url).holdsAudioTrackOtherThanTheFirst(audioTrack)
         else { return nil }
 
-        return try await AVAssetReaderPCMSource(url: url, audioTrack: audioTrack)
+        return try await AVAssetReaderPCMSource(url: url, audioTrack: audioTrack, admission: admission)
     }
 }

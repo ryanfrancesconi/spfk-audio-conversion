@@ -58,9 +58,10 @@ extension TrackPCMSource {
     /// when it needs none.
     public static func reader(
         for url: URL,
-        audioTrack: AudioTrackDescription.ID?
+        audioTrack: AudioTrackDescription.ID?,
+        admission: BlockingCallAdmission = .limited
     ) async throws -> any SequentialPCMSource {
-        if let source = try await source(for: url, audioTrack: audioTrack) {
+        if let source = try await source(for: url, audioTrack: audioTrack, admission: admission) {
             return source
         }
 
