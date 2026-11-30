@@ -52,6 +52,31 @@ struct TrackPCMSourceTests {
         #expect(try total == AVAudioFile(forReading: url).length)
     }
 
+    @Test func theFileReadSeeksToAFrame() async throws {
+        let url = resources.tabla_wav
+        let file = try AVAudioFile(forReading: url)
+        let whole = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: whole)
+        let expected = try #require(whole.floatChannelData)
+
+        let source = try AVAudioFilePCMSource(url: url)
+        let start = file.length / 2
+        try source.seek(toFrame: start)
+        #expect(source.framePosition == start)
+
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 1000))
+        let read = try source.readNextChunk(into: buffer, frameCount: 1000)
+        let got = try #require(buffer.floatChannelData)
+
+        #expect(read == 1000)
+        #expect(source.framePosition == start + 1000)
+        #expect(Array(UnsafeBufferPointer(start: got[0], count: 1000)) == Array(UnsafeBufferPointer(start: expected[0] + Int(start), count: 1000)))
+
+        try source.seek(toFrame: file.length + 5000)
+        #expect(source.framePosition == file.length)
+        #expect(try source.readNextChunk(into: buffer, frameCount: 1000) == 0)
+    }
+
     @Test func theReaderUsesTheDecoderForAnotherTrack() async throws {
         let reader = try await TrackPCMSource.reader(for: resources.dualaudio_m4a, audioTrack: .init(persistentTrackID: 2))
         #expect(reader is AVAssetReaderPCMSource)

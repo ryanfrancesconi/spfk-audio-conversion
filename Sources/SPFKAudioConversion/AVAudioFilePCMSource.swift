@@ -6,12 +6,20 @@ import SPFKAudioBase
 import SPFKBase
 import SPFKVideo
 
-/// An `AVAudioFile` read front to back, for a file ``TrackPCMSource`` needs no decoder for.
-public final class AVAudioFilePCMSource: SequentialPCMSource {
+/// An `AVAudioFile` read front to back or from a frame, for a file ``TrackPCMSource`` needs no
+/// decoder for.
+///
+/// `@unchecked Sendable` on the terms of every ``SeekablePCMSource``: it holds a position in a
+/// file, so one consumer may drive it and no more.
+public final class AVAudioFilePCMSource: SeekablePCMSource, @unchecked Sendable {
     private let file: AVAudioFile
 
     public var processingFormat: AVAudioFormat { file.processingFormat }
     public var totalFrameCount: AVAudioFramePosition { max(0, file.length) }
+
+    /// Counted here, since `AVAudioFile` raises from its own position when it has no converter
+    /// for the file's format.
+    public private(set) var framePosition: AVAudioFramePosition = 0
 
     public init(url: URL) throws {
         var file: AVAudioFile?
@@ -31,7 +39,17 @@ public final class AVAudioFilePCMSource: SequentialPCMSource {
 
     public func readNextChunk(into buffer: AVAudioPCMBuffer, frameCount: AVAudioFrameCount) throws -> AVAudioFrameCount {
         try file.readUpToLength(into: buffer, frameCount: frameCount)
+        framePosition += AVAudioFramePosition(buffer.frameLength)
         return buffer.frameLength
+    }
+
+    /// A frame past the end lands on the end, where the next read returns nothing.
+    public func seek(toFrame frame: AVAudioFramePosition) throws {
+        let target = min(max(0, frame), totalFrameCount)
+        let file = file
+
+        try ExceptionTrap.withThrowing { file.framePosition = target }
+        framePosition = target
     }
 }
 
