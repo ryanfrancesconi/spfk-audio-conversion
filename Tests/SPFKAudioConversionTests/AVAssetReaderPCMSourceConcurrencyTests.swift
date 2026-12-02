@@ -13,7 +13,7 @@ import Testing
 /// `copyNextSampleBuffer` blocks its thread on decode work that needs a thread of its own, so with every
 /// cooperative thread inside one, none finishes. Each case starts more whole-file reads than there are
 /// cooperative threads.
-@Suite(.tags(.file))
+@Suite(.tags(.file, .exclusive), .serialized)
 struct AVAssetReaderPCMSourceConcurrencyTests {
     private static var readerCount: Int { ProcessInfo.processInfo.activeProcessorCount + 2 }
 
