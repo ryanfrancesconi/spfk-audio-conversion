@@ -223,19 +223,20 @@ section("3.2 AVAssetReaderPCMSource - a whole-file scan, as the waveform does it
 let scanSource = try await AVAssetReaderPCMSource(url: sourceURL)
 let scanFormat = scanSource.processingFormat
 
-if let buffer = AVAudioPCMBuffer(pcmFormat: scanFormat, frameCapacity: 16384) {
-    var frames: AVAudioFramePosition = 0
+var scannedFrames: AVAudioFramePosition = 0
 
-    try await measure("scan to the end") {
-        while true {
-            let read = try await scanSource.readNextChunk(into: buffer, frameCount: 16384)
-            guard read > 0 else { break }
-            frames += AVAudioFramePosition(read)
-        }
+try await measure("scan to the end") {
+    // Made inside the closure so it is not main-actor state when sent to the reader.
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: scanFormat, frameCapacity: 16384) else { return }
+
+    while true {
+        let read = try await scanSource.readNextChunk(into: buffer, frameCount: 16384)
+        guard read > 0 else { break }
+        scannedFrames += AVAudioFramePosition(read)
     }
-
-    print(String(format: "        %.1f s decoded", Double(frames) / scanFormat.sampleRate))
 }
+
+print(String(format: "        %.1f s decoded", Double(scannedFrames) / scanFormat.sampleRate))
 
 // MARK: - 3.3 ExtAudioFile
 
