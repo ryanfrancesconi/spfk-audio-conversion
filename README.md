@@ -17,6 +17,18 @@ Audio file conversion and edit rendering for macOS.
 - Decode Matroska audio to PCM (`MatroskaAudioDecoder`)
 - MP3 is encoded with LAME, and FLAC, Vorbis and Opus through libsndfile
 
+## Concurrency
+
+Swift 6 language mode with strict concurrency checking.
+
+- `AudioFormatConverter`, `BatchAudioFormatConverter`, `AudioEditRenderer` and `SegmentDivider`
+  are actors. Cancelling the calling task stops the work: decode and encode loops check for it,
+  and the `AVAssetWriter` path passes it to the writer's own queue.
+- The PCM sources are `@unchecked Sendable` so they can be handed to another task, but each holds a
+  file position: one consumer drives a source at a time.
+- `AVAssetReaderPCMSource` blocks its thread while decoding, so reads and seeks are admitted through
+  `BlockingCallAdmission`; pass `.ownThread` for a source a player feeds from.
+
 ## Notes
 
 - Converting with no markers to copy does not remove markers already in the output. Call
