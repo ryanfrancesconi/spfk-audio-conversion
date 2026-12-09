@@ -73,6 +73,7 @@ let package = Package(
                 .product(name: "SPFKAudioBase", package: "spfk-audio-base"),
                 .product(name: "SPFKWaveform", package: "spfk-waveform"),
                 .product(name: "SPFKUtils", package: "spfk-utils"),
+                .product(name: "SPFKBench", package: "spfk-testing"),
             ],
         ),
 

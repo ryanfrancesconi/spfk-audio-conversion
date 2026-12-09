@@ -2,6 +2,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import SPFKAudioBase
 import SPFKBase
 
@@ -49,25 +50,23 @@ struct AssetWriterContainer: @unchecked Sendable {
         }
 
         // The block below runs on AVFoundation's queue, outside any task, where `Task.isCancelled`
-        // is always false; the flag is how a cancellation reaches it.
-        let cancellation = CancellationFlag()
-        let appended = AppendedFrames()
+        // is always false; `isCancelled` is how a cancellation reaches it.
+        let state = OSAllocatedUnfairLock(initialState: WriteState())
 
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 let queue = DispatchQueue(label: "com.spongefork.AudioFormatConverter")
-                let resumeGuard = ContinuationResumeGuard()
 
                 writerInput.requestMediaDataWhenReady(
                     on: queue,
                     using: {
                         while writerInput.isReadyForMoreMediaData {
-                            if cancellation.isCancelled {
+                            if state.withLock({ $0.isCancelled }) {
                                 writerInput.markAsFinished()
                                 reader.cancelReading()
                                 writer.cancelWriting()
 
-                                if resumeGuard.tryResume() {
+                                if state.withLock({ $0.tryResume() }) {
                                     continuation.resume(throwing: CancellationError())
                                 }
 
@@ -79,12 +78,12 @@ struct AssetWriterContainer: @unchecked Sendable {
                             else {
                                 writerInput.markAsFinished()
 
-                                if resumeGuard.tryResume() {
+                                if state.withLock({ $0.tryResume() }) {
                                     if reader.status != .completed {
                                         writer.cancelWriting()
                                         continuation.resume(
                                             throwing: reader.error ?? NSError(description: "Conversion failed with error"))
-                                    } else if appended.count == 0 {
+                                    } else if state.withLock({ $0.appendedFrames }) == 0 {
                                         // The encoder still writes its priming, so an empty source would otherwise come
                                         // out as a short silent file.
                                         writer.cancelWriting()
@@ -99,7 +98,8 @@ struct AssetWriterContainer: @unchecked Sendable {
 
                             // A rejected buffer leaves the reader completing normally, so nothing
                             // below reports it.
-                            appended.add(CMSampleBufferGetNumSamples(buffer))
+                            let frames = CMSampleBufferGetNumSamples(buffer)
+                            state.withLock { $0.appendedFrames += frames }
 
                             if !writerInput.append(buffer) {
                                 let error = writer.error ?? NSError(description: "The writer rejected a sample buffer")
@@ -108,7 +108,7 @@ struct AssetWriterContainer: @unchecked Sendable {
                                 reader.cancelReading()
                                 writer.cancelWriting()
 
-                                if resumeGuard.tryResume() {
+                                if state.withLock({ $0.tryResume() }) {
                                     continuation.resume(throwing: error)
                                 }
 
@@ -119,7 +119,7 @@ struct AssetWriterContainer: @unchecked Sendable {
                 )
             }
         } onCancel: {
-            cancellation.cancel()
+            state.withLock { $0.isCancelled = true }
         }
 
         await writer.finishWriting()
@@ -130,53 +130,18 @@ struct AssetWriterContainer: @unchecked Sendable {
     }
 }
 
-/// Thread-safe guard to ensure a continuation is only resumed once.
-private final class ContinuationResumeGuard: @unchecked Sendable {
-    private let lock = NSLock()
+/// What the writer block and the cancellation handler share.
+private struct WriteState: Sendable {
+    /// Raised by the cancellation handler, read on AVFoundation's queue.
+    var isCancelled = false
+    /// Frames handed to the writer.
+    var appendedFrames = 0
     private var didResume = false
 
     /// Returns `true` exactly once; subsequent calls return `false`.
-    func tryResume() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
+    mutating func tryResume() -> Bool {
         guard !didResume else { return false }
         didResume = true
         return true
-    }
-}
-
-/// A cancellation raised on one thread and read on another.
-private final class CancellationFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
-
-    var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
-    }
-
-    func cancel() {
-        lock.lock()
-        defer { lock.unlock() }
-        cancelled = true
-    }
-}
-
-/// Frames handed to the writer, counted on AVFoundation's queue.
-private final class AppendedFrames: @unchecked Sendable {
-    private let lock = NSLock()
-    private var total = 0
-
-    var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return total
-    }
-
-    func add(_ frames: Int) {
-        lock.lock()
-        defer { lock.unlock() }
-        total += frames
     }
 }

@@ -5,6 +5,7 @@ import Foundation
 import SPFKAudioBase
 import SPFKAudioConversion
 import SPFKBase
+import SPFKBench
 
 // Timings for the read paths, against a file long enough for their costs to separate. The bundled
 // fixtures run a few seconds, where reading the whole file and reading a window of it measure the
@@ -24,62 +25,11 @@ import SPFKBase
 
 // MARK: - Timing and footprint
 
-/// This process's physical footprint right now, in MB.
-func footprintMB() -> Double {
-    var info = task_vm_info_data_t()
-    var count = mach_msg_type_number_t(
-        MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size
-    )
-
-    let result = withUnsafeMutablePointer(to: &info) {
-        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-        }
-    }
-
-    guard result == KERN_SUCCESS else { return 0 }
-
-    return Double(info.phys_footprint) / 1_048_576
-}
-
-/// Highest footprint seen while a phase runs. Sampled rather than read at the end: the buffers a
-/// phase allocates are usually released before it returns, which is what makes the peak the
-/// interesting number here.
-final class FootprintSampler: @unchecked Sendable {
-    private let lock = NSLock()
-    private var peak: Double = 0
-    private var timer: DispatchSourceTimer?
-
-    func start() {
-        peak = footprintMB()
-
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "footprint"))
-        timer.schedule(deadline: .now(), repeating: .milliseconds(5))
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            let current = footprintMB()
-            lock.lock()
-            peak = max(peak, current)
-            lock.unlock()
-        }
-        timer.resume()
-
-        self.timer = timer
-    }
-
-    func stop() -> Double {
-        timer?.cancel()
-        timer = nil
-
-        lock.lock()
-        defer { lock.unlock() }
-        return peak
-    }
-}
-
 @discardableResult
 func measure(_ label: String, _ body: () async throws -> Void) async rethrows -> Double {
-    let sampler = FootprintSampler()
+    // Sampled rather than read at the end: the buffers a phase allocates are usually released
+    // before it returns, which is what makes the peak the interesting number here.
+    let sampler = PeakFootprint(interval: 0.005)
     sampler.start()
 
     let start = DispatchTime.now().uptimeNanoseconds
