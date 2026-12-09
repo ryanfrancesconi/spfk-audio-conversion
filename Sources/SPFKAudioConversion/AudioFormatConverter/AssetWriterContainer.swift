@@ -6,8 +6,10 @@ import os
 import SPFKAudioBase
 import SPFKBase
 
-/// The AV Objects are being quarantined to this struct to allow Swift 6 to
-/// agree to them.
+/// One conversion's reader and writer, handed between the task and AVFoundation's media queue.
+///
+/// `@unchecked Sendable` as a single-owner handoff: the task configures the objects, AVFoundation's
+/// queue alone drives them until the continuation resumes, and the task then finishes writing.
 struct AssetWriterContainer: @unchecked Sendable {
     let reader: AVAssetReader
     let writer: AVAssetWriter
