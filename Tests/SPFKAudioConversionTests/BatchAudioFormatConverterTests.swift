@@ -11,6 +11,9 @@ import Testing
 
 @Suite(.tags(.file))
 class BatchAudioFormatConverterTests: BinTestCase {
+    /// Held here because the converter keeps its delegate weakly.
+    private let progressDelegate = IgnoringProgressDelegate()
+
     @Test func convertAll() async throws {
         let sources = TestBundleResources.shared.audioCases.map {
             let output = bin.appending(
@@ -26,7 +29,7 @@ class BatchAudioFormatConverterTests: BinTestCase {
         }
 
         let converter = await BatchAudioFormatConverter(inputs: sources)
-        await converter.update(delegate: self)
+        await converter.update(delegate: progressDelegate)
 
         let results = try await converter.start()
 
@@ -73,7 +76,7 @@ class BatchAudioFormatConverterTests: BinTestCase {
         Log.debug("Batch stress: \(sources.count) conversions (\(inputs.count) inputs × \(outputFormats.count) formats)")
 
         let converter = await BatchAudioFormatConverter(inputs: sources)
-        await converter.update(delegate: self)
+        await converter.update(delegate: progressDelegate)
 
         let results = try await converter.start()
 
@@ -105,6 +108,7 @@ class BatchAudioFormatConverterTests: BinTestCase {
     }
 }
 
-extension BatchAudioFormatConverterTests: @unchecked Sendable, BatchAudioFormatConverterDelegate {
+/// A delegate for a test that needs progress reported but checks none of it.
+private final class IgnoringProgressDelegate: BatchAudioFormatConverterDelegate {
     func batchProgress(progressEvent: LoadStateEvent) async {}
 }
