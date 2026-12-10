@@ -85,14 +85,11 @@ public actor SegmentDivider {
         let segments = segments
         let outputURLs = segments.indices.map { makeOutputURL(stem: stem, index: $0 + 1, extension: outputExt) }
 
-        let results = try await batchMap(count: segments.count, batchSize: BatchWorkKind.render.width) { [self] i -> (Int, URL)? in
-            let url = try await renderSegment(
+        return try await batchMap(segments.indices, kind: .render) { [self] i in
+            try await renderSegment(
                 segment: segments[i], gain: gains[i], outputURL: outputURLs[i], sourceSampleRate: sourceSampleRate
             )
-            return (i, url)
         }
-
-        return results.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
     // MARK: - Private
