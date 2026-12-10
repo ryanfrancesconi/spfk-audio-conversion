@@ -5,12 +5,13 @@ import Foundation
 import SPFKAudioBase
 import SPFKBase
 import SPFKMetadata
+import SPFKUtils
 
 /// Divides a single audio file into separate files, one per detected segment.
 ///
 /// Provide a source URL and an array of ``TrimDescription`` values (from ``SegmentDetector``
 /// or read back from "In NN" region markers), then call ``divide()`` to render each segment
-/// to its own file. Up to 4 segments render concurrently.
+/// to its own file. Segments render ``BatchWorkKind/render`` at a time.
 ///
 /// Output files are named `{stem}_{index:03d}.{ext}` - e.g. `FX_Hits_001.wav`, `FX_Hits_002.wav`.
 ///
@@ -59,8 +60,8 @@ public actor SegmentDivider {
 
     /// Divides the source into one file per segment and returns the output URLs in segment order.
     ///
-    /// Up to 4 segments are rendered concurrently. The returned array is ordered by segment
-    /// index and has the same length as ``segments``.
+    /// Segments render ``BatchWorkKind/render`` at a time, each taking a ``BatchBudget`` slot. The
+    /// returned array is ordered by segment index and has the same length as ``segments``.
     ///
     /// - Throws: If the source cannot be read or any segment fails to render.
     public func divide() async throws -> [URL] {
@@ -75,40 +76,23 @@ public actor SegmentDivider {
 
         let outputExt = options.outputFormat?.pathExtension ?? sourceURL.pathExtension
         let stem = sourceURL.deletingPathExtension().lastPathComponent
-        var results = [URL?](repeating: nil, count: segments.count)
         // Resolve once here; passed to each renderSegment so writeNonSegmentMarkers
         // can stamp cue marker positions without reopening the source per segment.
         let sourceSampleRate: Double? = markers.isEmpty
             ? nil
             : (try? AVAudioFile(forReading: sourceURL))?.processingFormat.sampleRate
 
-        try await withThrowingTaskGroup(of: (Int, URL).self) { group in
-            let maxConcurrent = 4
-            var submitted = 0
+        let segments = segments
+        let outputURLs = segments.indices.map { makeOutputURL(stem: stem, index: $0 + 1, extension: outputExt) }
 
-            func enqueue(_ i: Int) {
-                let segment = segments[i]
-                let gain = gains[i]
-                let dest = makeOutputURL(stem: stem, index: i + 1, extension: outputExt)
-                group.addTask { [self] in
-                    (i, try await renderSegment(segment: segment, gain: gain, outputURL: dest, sourceSampleRate: sourceSampleRate))
-                }
-                submitted += 1
-            }
-
-            while submitted < min(maxConcurrent, segments.count) {
-                enqueue(submitted)
-            }
-
-            while let (index, url) = try await group.next() {
-                results[index] = url
-                if submitted < segments.count {
-                    enqueue(submitted)
-                }
-            }
+        let results = try await batchMap(count: segments.count, batchSize: BatchWorkKind.render.width) { [self] i -> (Int, URL)? in
+            let url = try await renderSegment(
+                segment: segments[i], gain: gains[i], outputURL: outputURLs[i], sourceSampleRate: sourceSampleRate
+            )
+            return (i, url)
         }
 
-        return results.compactMap { $0 }
+        return results.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
     // MARK: - Private
