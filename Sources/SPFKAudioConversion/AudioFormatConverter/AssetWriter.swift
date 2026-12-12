@@ -83,7 +83,7 @@ actor AssetWriter {
         let channels = source.options.channels ?? inputFormat.channelCount
 
         if sampleRate == 0 {
-            let systemRate = await AudioDefaults.shared.sampleRate
+            let systemRate = AudioDefaults.shared.sampleRate
             Log.error(
                 "Sample rate can't be 0 - assigning to default format of \(systemRate). inputFormat is", inputFormat
             )
