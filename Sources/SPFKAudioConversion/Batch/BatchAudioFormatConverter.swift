@@ -29,7 +29,7 @@ public actor BatchAudioFormatConverter {
 
     /// Creates a batch converter pre-loaded with the given sources.
     public init(inputs sources: [AudioFormatConverterSource]) async {
-        await data.update(sources: sources)
+        data.update(sources: sources)
     }
 
     /// Converts all sources, returning a result for each (success or failure with error) **in the
@@ -37,8 +37,8 @@ public actor BatchAudioFormatConverter {
     ///
     /// - Throws: `CancellationError` when cancelled, even if some sources finished first.
     public func start() async throws -> [Result] {
-        let sources = await data.sources
-        let batchSize = await data.batchSize
+        let sources = data.sources
+        let batchSize = data.batchSize
 
         let results = try await BatchFileConverter(sources, batchSize: batchSize).start(
             progress: { [weak self] _, _, result in
@@ -68,8 +68,7 @@ public actor BatchAudioFormatConverter {
     private func sendProgress(for source: AudioFormatConverterSource) async {
         guard let delegate else { return }
 
-        await data.increment()
-        let progress: UnitInterval = await data.percent
+        let progress = data.increment()
         let string = "Converted \(source.output.lastPathComponent)"
 
         await delegate.batchProgress(progressEvent: .loading(string: string, progress: progress))

@@ -23,11 +23,11 @@ struct BatchAudioFormatConverterDataTests {
     @Test func updateSetsSources() async {
         let data = BatchAudioFormatConverterData()
         let sources = makeSources(count: 5)
-        await data.update(sources: sources)
+        data.update(sources: sources)
 
-        let count = await data.count
-        let batchSize = await data.batchSize
-        let completed = await data.completed
+        let count = data.count
+        let batchSize = data.batchSize
+        let completed = data.completed
 
         #expect(count == 5)
         #expect(batchSize == 5)
@@ -36,14 +36,14 @@ struct BatchAudioFormatConverterDataTests {
 
     @Test func updateResetsCompletedCount() async {
         let data = BatchAudioFormatConverterData()
-        await data.update(sources: makeSources(count: 3))
-        await data.increment()
-        await data.increment()
+        data.update(sources: makeSources(count: 3))
+        data.increment()
+        data.increment()
 
         // Reset
-        await data.update(sources: makeSources(count: 2))
+        data.update(sources: makeSources(count: 2))
 
-        let completed = await data.completed
+        let completed = data.completed
         #expect(completed == 0)
     }
 
@@ -51,25 +51,25 @@ struct BatchAudioFormatConverterDataTests {
 
     @Test func batchSizeClampedTo8() async {
         let data = BatchAudioFormatConverterData()
-        await data.update(sources: makeSources(count: 20))
+        data.update(sources: makeSources(count: 20))
 
-        let batchSize = await data.batchSize
+        let batchSize = data.batchSize
         #expect(batchSize == 8)
     }
 
     @Test func batchSizeMatchesCountWhenSmall() async {
         let data = BatchAudioFormatConverterData()
-        await data.update(sources: makeSources(count: 3))
+        data.update(sources: makeSources(count: 3))
 
-        let batchSize = await data.batchSize
+        let batchSize = data.batchSize
         #expect(batchSize == 3)
     }
 
     @Test func batchSizeIsZeroForEmptySources() async {
         let data = BatchAudioFormatConverterData()
-        await data.update(sources: [])
+        data.update(sources: [])
 
-        let batchSize = await data.batchSize
+        let batchSize = data.batchSize
         #expect(batchSize == 0)
     }
 
@@ -77,38 +77,54 @@ struct BatchAudioFormatConverterDataTests {
 
     @Test func incrementAdvancesCompletedCount() async {
         let data = BatchAudioFormatConverterData()
-        await data.update(sources: makeSources(count: 4))
+        data.update(sources: makeSources(count: 4))
 
-        await data.increment()
-        let completed = await data.completed
+        data.increment()
+        let completed = data.completed
         #expect(completed == 1)
     }
 
     @Test func percentTracksProgress() async {
         let data = BatchAudioFormatConverterData()
-        await data.update(sources: makeSources(count: 4))
+        data.update(sources: makeSources(count: 4))
 
-        await data.increment()
-        await data.increment()
+        data.increment()
+        data.increment()
 
-        let percent = await data.percent
+        let percent = data.percent
         #expect(percent == 0.5)
     }
 
     @Test func percentIsOneWhenAllComplete() async {
         let data = BatchAudioFormatConverterData()
-        await data.update(sources: makeSources(count: 2))
+        data.update(sources: makeSources(count: 2))
 
-        await data.increment()
-        await data.increment()
+        data.increment()
+        data.increment()
 
-        let percent = await data.percent
+        let percent = data.percent
         #expect(percent == 1.0)
+    }
+
+    @Test func concurrentIncrementsReturnEveryFractionOnce() async {
+        let count = 50
+        let data = BatchAudioFormatConverterData()
+        data.update(sources: makeSources(count: count))
+
+        let fractions = await withTaskGroup(of: Double.self) { group in
+            for _ in 0 ..< count {
+                group.addTask { data.increment() }
+            }
+            return await group.reduce(into: [Double]()) { $0.append($1) }
+        }
+
+        #expect(fractions.sorted() == (1 ... count).map { Double($0) / Double(count) })
+        #expect(data.completed == count)
     }
 
     @Test func percentIsZeroForEmptyData() async {
         let data = BatchAudioFormatConverterData()
-        let percent = await data.percent
+        let percent = data.percent
         #expect(percent == 0)
     }
 }
