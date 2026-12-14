@@ -8,8 +8,9 @@ import SPFKBase
 
 /// One conversion's reader and writer, handed between the task and AVFoundation's media queue.
 ///
-/// `@unchecked Sendable` as a single-owner handoff: the task configures the objects, AVFoundation's
-/// queue alone drives them until the continuation resumes, and the task then finishes writing.
+/// `@unchecked Sendable` as a single-owner handoff: the task configures the objects, the conversion's
+/// queue alone drives them until the continuation resumes, and the task then finishes writing. The
+/// readiness observer only reads `isReadyForMoreMediaData`.
 struct AssetWriterContainer: @unchecked Sendable {
     let reader: AVAssetReader
     let writer: AVAssetWriter
@@ -51,77 +52,30 @@ struct AssetWriterContainer: @unchecked Sendable {
             throw reader.error ?? NSError(description: "Failed to start reading")
         }
 
-        // The block below runs on AVFoundation's queue, outside any task, where `Task.isCancelled`
-        // is always false; `isCancelled` is how a cancellation reaches it.
         let state = OSAllocatedUnfairLock(initialState: WriteState())
+        let queue = DispatchQueue(label: "com.spongefork.AudioFormatConverter")
+        let pump: @Sendable () -> Void = { pumpMediaData(state: state) }
+
+        // The input can become ready again without invoking its block, so readiness and
+        // cancellation also re-enter it, on the same queue.
+        let observation = writerInput.observe(\.isReadyForMoreMediaData, options: [.new]) { input, _ in
+            if input.isReadyForMoreMediaData, state.withLock({ $0.isIdle }) {
+                queue.async(execute: pump)
+            }
+        }
+        defer { observation.invalidate() }
 
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let queue = DispatchQueue(label: "com.spongefork.AudioFormatConverter")
-
-                writerInput.requestMediaDataWhenReady(
-                    on: queue,
-                    using: {
-                        while writerInput.isReadyForMoreMediaData {
-                            if state.withLock({ $0.isCancelled }) {
-                                writerInput.markAsFinished()
-                                reader.cancelReading()
-                                writer.cancelWriting()
-
-                                if state.withLock({ $0.tryResume() }) {
-                                    continuation.resume(throwing: CancellationError())
-                                }
-
-                                return
-                            }
-
-                            guard reader.status == .reading,
-                                let buffer = readerOutput.copyNextSampleBuffer()
-                            else {
-                                writerInput.markAsFinished()
-
-                                if state.withLock({ $0.tryResume() }) {
-                                    if reader.status != .completed {
-                                        writer.cancelWriting()
-                                        continuation.resume(
-                                            throwing: reader.error ?? NSError(description: "Conversion failed with error"))
-                                    } else if state.withLock({ $0.appendedFrames }) == 0 {
-                                        // The encoder still writes its priming, so an empty source would otherwise come
-                                        // out as a short silent file.
-                                        writer.cancelWriting()
-                                        continuation.resume(throwing: NSError(description: "No audio could be read from the input file"))
-                                    } else {
-                                        continuation.resume()
-                                    }
-                                }
-
-                                break
-                            }
-
-                            // A rejected buffer leaves the reader completing normally, so nothing
-                            // below reports it.
-                            let frames = CMSampleBufferGetNumSamples(buffer)
-                            state.withLock { $0.appendedFrames += frames }
-
-                            if !writerInput.append(buffer) {
-                                let error = writer.error ?? NSError(description: "The writer rejected a sample buffer")
-
-                                writerInput.markAsFinished()
-                                reader.cancelReading()
-                                writer.cancelWriting()
-
-                                if state.withLock({ $0.tryResume() }) {
-                                    continuation.resume(throwing: error)
-                                }
-
-                                return
-                            }
-                        }
-                    }
-                )
+                state.withLock { $0.continuation = continuation }
+                writerInput.requestMediaDataWhenReady(on: queue, using: pump)
             }
         } onCancel: {
-            state.withLock { $0.isCancelled = true }
+            let isIdle = state.withLock {
+                $0.isCancelled = true
+                return $0.isIdle
+            }
+            if isIdle { queue.async(execute: pump) }
         }
 
         await writer.finishWriting()
@@ -130,20 +84,93 @@ struct AssetWriterContainer: @unchecked Sendable {
             throw writer.error ?? NSError(description: "Writing \(writer.outputURL.lastPathComponent) failed")
         }
     }
+
+    /// Appends sample buffers while the input is ready. Runs only on the conversion's queue.
+    private func pumpMediaData(state: OSAllocatedUnfairLock<WriteState>) {
+        guard state.withLock({ $0.enter() }) else { return }
+
+        while true {
+            // `Task.isCancelled` is always false on this queue; `isCancelled` is how a cancellation arrives.
+            if state.withLock({ $0.isCancelled }) {
+                writerInput.markAsFinished()
+                reader.cancelReading()
+                writer.cancelWriting()
+                finish(.failure(CancellationError()), state: state)
+                return
+            }
+
+            guard writerInput.isReadyForMoreMediaData else {
+                // Readiness or a cancellation landing before `isIdle` is set does not re-enter, so check again.
+                let isCancelled = state.withLock {
+                    $0.isIdle = true
+                    return $0.isCancelled
+                }
+                guard isCancelled || writerInput.isReadyForMoreMediaData else { return }
+                state.withLock { $0.isIdle = false }
+                continue
+            }
+
+            guard reader.status == .reading, let buffer = readerOutput.copyNextSampleBuffer() else {
+                writerInput.markAsFinished()
+
+                if reader.status != .completed {
+                    writer.cancelWriting()
+                    finish(.failure(reader.error ?? NSError(description: "Conversion failed with error")), state: state)
+                } else if state.withLock({ $0.appendedFrames }) == 0 {
+                    // The encoder still writes its priming, so an empty source would otherwise come
+                    // out as a short silent file.
+                    writer.cancelWriting()
+                    finish(.failure(NSError(description: "No audio could be read from the input file")), state: state)
+                } else {
+                    finish(.success(()), state: state)
+                }
+                return
+            }
+
+            // A rejected buffer leaves the reader completing normally, so nothing
+            // below reports it.
+            let frames = CMSampleBufferGetNumSamples(buffer)
+            state.withLock { $0.appendedFrames += frames }
+
+            if !writerInput.append(buffer) {
+                let error = writer.error ?? NSError(description: "The writer rejected a sample buffer")
+
+                writerInput.markAsFinished()
+                reader.cancelReading()
+                writer.cancelWriting()
+                finish(.failure(error), state: state)
+                return
+            }
+        }
+    }
+
+    private func finish(_ result: Result<Void, Error>, state: OSAllocatedUnfairLock<WriteState>) {
+        state.withLock { $0.takeContinuation() }?.resume(with: result)
+    }
 }
 
-/// What the writer block and the cancellation handler share.
+/// What the writer's queue, the readiness observer and the cancellation handler share.
 private struct WriteState: Sendable {
-    /// Raised by the cancellation handler, read on AVFoundation's queue.
+    var continuation: CheckedContinuation<Void, Error>?
     var isCancelled = false
+    /// The block has returned with the input not ready, so nothing is feeding the writer.
+    var isIdle = false
     /// Frames handed to the writer.
     var appendedFrames = 0
-    private var didResume = false
+    private var isFinished = false
 
-    /// Returns `true` exactly once; subsequent calls return `false`.
-    mutating func tryResume() -> Bool {
-        guard !didResume else { return false }
-        didResume = true
+    /// Marks the block running; `false` once the conversion has finished.
+    mutating func enter() -> Bool {
+        guard !isFinished else { return false }
+        isIdle = false
         return true
+    }
+
+    /// Returns the continuation exactly once.
+    mutating func takeContinuation() -> CheckedContinuation<Void, Error>? {
+        guard !isFinished else { return nil }
+        isFinished = true
+        defer { continuation = nil }
+        return continuation
     }
 }
