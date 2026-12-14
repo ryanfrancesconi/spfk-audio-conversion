@@ -17,18 +17,30 @@ class AssetWriterWaitTests: BinTestCase {
     private struct TimedOut: Error {}
 
     /// Awaits `task`, failing if it has not finished within `limit`.
+    ///
+    /// Not a task group: a group cannot return while a child still awaits a task that never ends.
     private func value(of task: Task<Void, Error>, within limit: Duration) async throws -> Result<Void, Error> {
-        try await withThrowingTaskGroup(of: Result<Void, Error>?.self) { group in
-            group.addTask { await task.result }
-            group.addTask {
-                try? await Task.sleep(for: limit)
-                return nil
+        let resumed = OSAllocatedUnfairLock(initialState: false)
+        var timer: Task<Void, Never>?
+
+        let result: Result<Void, Error>? = await withCheckedContinuation { continuation in
+            let finish: @Sendable (Result<Void, Error>?) -> Void = { value in
+                let isFirst = resumed.withLock { wasResumed in
+                    defer { wasResumed = true }
+                    return !wasResumed
+                }
+                if isFirst { continuation.resume(returning: value) }
             }
-            let first = try await group.next() ?? nil
-            group.cancelAll()
-            guard let first else { throw TimedOut() }
-            return first
+            Task { finish(await task.result) }
+            timer = Task {
+                try? await Task.sleep(for: limit)
+                finish(nil)
+            }
         }
+        timer?.cancel()
+
+        guard let result else { throw TimedOut() }
+        return result
     }
 
     private func makeSine(seconds: Int, name: String) throws -> URL {
@@ -81,7 +93,7 @@ class AssetWriterWaitTests: BinTestCase {
         }
     }
 
-    @Test func concurrentConversionsUnderLoadAllFinish() async throws {
+    @Test(.tags(.exclusive)) func concurrentConversionsUnderLoadAllFinish() async throws {
         let resources = TestBundleResources.shared
         let inputs = [
             resources.tabla_wav, resources.tabla_aif, resources.tabla_mp3, resources.tabla_flac,
