@@ -34,6 +34,7 @@ let package = Package(
         .package(url: "https://github.com/sbooth/flac-binary-xcframework", from: "0.2.0"),
         .package(url: "https://github.com/sbooth/vorbis-binary-xcframework", from: "0.1.2"),
         .package(url: "https://github.com/sbooth/opus-binary-xcframework", from: "0.2.2"),
+        .package(url: "https://github.com/apple/swift-numerics", from: "1.1.1"),
     ],
     targets: [
         .target(
@@ -86,6 +87,7 @@ let package = Package(
                 .product(name: "SPFKTempo", package: "spfk-tempo"),
                 .product(name: "SPFKTesting", package: "spfk-testing"),
                 .product(name: "SPFKBaseTesting", package: "spfk-base"),
+                .product(name: "Numerics", package: "swift-numerics"),
             ],
         ),
     ],
