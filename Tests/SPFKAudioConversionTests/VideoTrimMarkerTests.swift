@@ -8,6 +8,7 @@ import SPFKMetadata
 import SPFKMetadataBase
 import SPFKTesting
 import SPFKVideo
+import SPFKVisualBase
 import Testing
 
 @testable import SPFKAudioConversion
