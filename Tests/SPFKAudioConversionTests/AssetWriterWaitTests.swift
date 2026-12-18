@@ -2,6 +2,7 @@
 
 import AVFoundation
 import Foundation
+import SPFKBaseTesting
 import os
 import SPFKAudioBase
 import SPFKBase

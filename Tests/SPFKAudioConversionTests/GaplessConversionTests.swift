@@ -4,6 +4,7 @@ import AudioToolbox
 import AVFoundation
 import SPFKAudioBase
 import SPFKBase
+import SPFKBaseTesting
 import SPFKTesting
 import Testing
 

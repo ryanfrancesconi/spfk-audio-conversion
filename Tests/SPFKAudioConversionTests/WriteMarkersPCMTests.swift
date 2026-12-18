@@ -3,6 +3,7 @@
 import Foundation
 import SPFKAudioBase
 import SPFKBase
+import SPFKBaseTesting
 import SPFKMetadata
 import SPFKMetadataBase
 import SPFKTesting

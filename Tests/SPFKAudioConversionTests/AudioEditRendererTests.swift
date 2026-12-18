@@ -5,6 +5,7 @@ import Foundation
 import SPFKAudioBase
 import SPFKAudioConverterC
 import SPFKBase
+import SPFKBaseTesting
 import SPFKMetadata
 import SPFKMetadataBase
 import SPFKTesting
