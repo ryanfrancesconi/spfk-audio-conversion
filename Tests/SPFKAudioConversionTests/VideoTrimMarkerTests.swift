@@ -2,6 +2,7 @@
 
 import AVFoundation
 import Foundation
+import SPFKAudioBase
 import SPFKBase
 import SPFKBaseTesting
 import SPFKMetadata
@@ -69,6 +70,25 @@ final class VideoTrimMarkerTests: BinTestCase {
         #expect(readBackMarkers.compactMap(\.name) == ["inside"])
         let markerStart = try #require(readBackMarkers.first?.startTime)
         #expect(abs(markerStart - 0.5) < 0.05)
+    }
+
+    /// The marker writer rewrites the header the render wrote its timecode track into.
+    @Test(arguments: [AudioFileType.mov, .mp4])
+    func markersAndTimecodeBothSurviveATrim(fileType: AudioFileType) async throws {
+        let rendered = bin.appendingPathComponent("timecode-rendered.\(fileType.rawValue)")
+
+        try await VideoEditRenderer(
+            sourceURL: TestBundleResources.shared.sample_timecode_offset_mov,
+            trim: TrimDescription(inPoint: 1, outPoint: 2),
+            outputURL: rendered
+        ).render()
+
+        let marker = AudioMarkerDescription(name: "inside", startTime: 0.5)
+        #expect(AudioFormatConverter.writeMarkers([marker], to: rendered, outputType: fileType))
+
+        #expect(try await readMarkers(of: rendered).compactMap(\.name) == ["inside"])
+        let videoTrack = try #require(await VideoTrackReader.read(from: rendered).videoTrack)
+        #expect(videoTrack.startTimecodeString == "01:00:01;00")
     }
 
     /// A region spanning the in-point is clipped to the trimmed timeline rather than dropped, and
