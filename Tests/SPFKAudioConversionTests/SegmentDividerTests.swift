@@ -120,6 +120,29 @@ class SegmentDividerTests: BinTestCase {
         #expect(result.count == segments.count)
     }
 
+    @Test("normalizeEach counts a peak in the last frames of a segment")
+    func normalizeEachCountsAPeakAtTheEnd() async throws {
+        let (url, _) = try AudioTestFile.make(segments: [(1_322_500, 0.1), (500, 0.5)])
+        let source = bin.appending(component: "late-peak.wav", directoryHint: .notDirectory)
+        try FileManager.default.moveItem(at: url, to: source)
+
+        var options = SegmentDividerOptions()
+        options.normalizeEach = true
+
+        let whole = [TrimDescription(inPoint: 0, outPoint: 30)]
+        let divider = SegmentDivider(sourceURL: source, segments: whole, outputDirectory: bin, options: options)
+        let output = try #require(try await divider.divide().first)
+
+        let file = try AVAudioFile(forReading: output)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1))
+        file.framePosition = 600_000
+        try file.read(into: buffer)
+
+        // The peak is 0.5, so the gain is 2.
+        let body = try #require(buffer.floatChannelData)[0][0]
+        #expect(abs(body - 0.2) < 0.001)
+    }
+
     @Test("normalizeEach returns unity gain for near-silent segment without crashing")
     func normalizeEachSilentSegment() async throws {
         let (url, _) = try AudioTestFile.make(segments: [(44100, 0.0)])

@@ -215,7 +215,7 @@ public actor SegmentDivider {
                 frameCapacity: capacity
             ) else { return 1.0 }
 
-            try file.read(into: buffer, frameCount: capacity)
+            try file.readAll(into: buffer, frameCount: capacity)
 
             let peakAmplitude = (try? buffer.peak())?.amplitude ?? 0
             guard peakAmplitude > 0.001 else { return 1.0 }
