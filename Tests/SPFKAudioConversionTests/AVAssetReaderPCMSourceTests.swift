@@ -209,4 +209,37 @@ struct AVAssetReaderPCMSourceTests {
         // Priming can leave a little past the declared length; what matters is that it terminates.
         #expect(total < 44100)
     }
+
+    /// The last packet is only partly used, and `AVAssetReader` can complete without it.
+    @Test func readsAPartialLastPacket() async throws {
+        let source = try await AVAssetReaderPCMSource(url: TestBundleResources.shared.aac_partial_last_packet_m4a)
+        let samples = try await decode(source)
+
+        #expect(samples.count >= Int(source.totalFrameCount))
+    }
+
+    /// Repeated because `AVAssetReader` drops the last packet of this track in only some reads.
+    @Test func readsToTheEndAfterASeek() async throws {
+        let url = TestBundleResources.shared.dualaudio_m4a
+        let second = try #require(await AudioTrackReader.read(from: url).last)
+        let source = try await AVAssetReaderPCMSource(url: url, audioTrack: second.id)
+        let wanted = 3000
+
+        for _ in 0 ..< 40 {
+            try await source.seek(toFrame: source.totalFrameCount - AVAudioFramePosition(wanted))
+            let samples = try await decode(source)
+
+            #expect(samples.count >= wanted)
+        }
+    }
+
+    @Test func seekingPastTheEndReadsNothing() async throws {
+        let source = try await AVAssetReaderPCMSource(url: url)
+        let past = AVAudioFramePosition(source.processingFormat.sampleRate * 10)
+
+        try await source.seek(toFrame: source.totalFrameCount + past)
+        let samples = try await decode(source)
+
+        #expect(samples.isEmpty)
+    }
 }

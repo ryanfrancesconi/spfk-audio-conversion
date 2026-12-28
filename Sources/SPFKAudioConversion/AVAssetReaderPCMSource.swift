@@ -64,6 +64,10 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
 
     private let frameCount: AVAudioFramePosition
 
+    /// Where every reader's `timeRange` ends. Without an end `AVAssetReader` can finish without the
+    /// last partial packet, and some files hold more than they declare, so this is past the declared end.
+    private let readingEnd: CMTime
+
     /// How each read and seek is admitted: both block their thread inside `copyNextSampleBuffer`.
     private let admission: BlockingCallAdmission
 
@@ -114,12 +118,16 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
 
         self.processingFormat = processingFormat
 
-        let duration = (try? await track.load(.timeRange).duration) ?? .zero
-        let seconds = CMTimeGetSeconds(duration)
+        let timeRange = (try? await track.load(.timeRange)) ?? .zero
+        let seconds = CMTimeGetSeconds(timeRange.duration)
 
-        frameCount = seconds.isFinite && seconds > 0
-            ? AVAudioFramePosition(seconds * processingFormat.sampleRate)
-            : 0
+        if seconds.isFinite, seconds > 0 {
+            frameCount = AVAudioFramePosition(seconds * processingFormat.sampleRate)
+            readingEnd = timeRange.end + CMTime(value: 1, timescale: 1)
+        } else {
+            frameCount = 0
+            readingEnd = .positiveInfinity
+        }
 
         try startReading(atFrame: 0)
     }
@@ -154,13 +162,11 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
             throw AVAssetReaderPCMSourceError.unreadable(url)
         }
 
-        if frame > 0 {
-            let start = CMTime(
-                value: CMTimeValue(frame),
-                timescale: CMTimeScale(processingFormat.sampleRate)
-            )
-            reader.timeRange = CMTimeRange(start: start, duration: .positiveInfinity)
-        }
+        let start = CMTime(
+            value: CMTimeValue(frame),
+            timescale: CMTimeScale(processingFormat.sampleRate)
+        )
+        reader.timeRange = CMTimeRange(start: start, end: readingEnd)
 
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
@@ -349,7 +355,12 @@ extension AVAssetReaderPCMSource: SeekablePCMSource {
         let target = max(0, frame)
 
         let preroll = AVAudioFramePosition(processingFormat.sampleRate * Self.seekPrerollSeconds)
-        let restart = max(0, target - preroll)
+        var restart = max(0, target - preroll)
+
+        // A range starting after `readingEnd` is refused.
+        if frameCount > 0 {
+            restart = min(restart, frameCount)
+        }
 
         try startReading(atFrame: restart)
 
