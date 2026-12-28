@@ -125,28 +125,12 @@ extension AudioEditRenderer {
     }
 
     /// Reads `frames` from the file's current position.
-    ///
-    /// A read can return fewer frames than asked with more still in the file: a mono float WAV
-    /// stops 980 frames short of 210900. Each further read overwrites its buffer, so it goes
-    /// through a chunk.
     private func read(_ audioFile: AVAudioFile, frames: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: frames) else {
             throw NSError(description: "Failed to allocate PCM buffer for \(sourceURL.lastPathComponent)")
         }
 
-        try audioFile.read(into: buffer, frameCount: frames)
-
-        if buffer.frameLength < frames,
-           let chunk = AVAudioPCMBuffer(pcmFormat: audioFile.processingFormat, frameCapacity: Self.decodeChunkFrames) {
-            while buffer.frameLength < frames {
-                try Task.checkCancellation()
-
-                try audioFile.readUpToLength(into: chunk, frameCount: min(Self.decodeChunkFrames, frames - buffer.frameLength))
-                guard chunk.frameLength > 0 else { break }
-
-                try buffer.copy(from: chunk, frames: chunk.frameLength)
-            }
-        }
+        try audioFile.readAll(into: buffer, frameCount: frames)
 
         guard buffer.frameLength > 0 else {
             throw NSError(description: "Read 0 frames from \(sourceURL.lastPathComponent)")
