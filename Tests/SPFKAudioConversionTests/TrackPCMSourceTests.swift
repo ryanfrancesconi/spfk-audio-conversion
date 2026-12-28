@@ -82,6 +82,28 @@ struct TrackPCMSourceTests {
         #expect(reader is AVAssetReaderPCMSource)
     }
 
+    /// Opus decodes from a state the packets before a frame build up, so a seek has to run them.
+    @Test func anOpusSeekLandsOnItsSample() throws {
+        let whole = try SndFilePCMSource(url: resources.sine_opus)
+        let frameCount = AVAudioFrameCount(whole.totalFrameCount)
+        let expected = try #require(AVAudioPCMBuffer(pcmFormat: whole.processingFormat, frameCapacity: frameCount))
+        try #require(whole.readNextChunk(into: expected, frameCount: frameCount) == frameCount)
+
+        let source = try SndFilePCMSource(url: resources.sine_opus)
+        let start: AVAudioFramePosition = 8001
+        try source.seek(toFrame: start)
+
+        let count = 1000
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: AVAudioFrameCount(count)))
+        #expect(try source.readNextChunk(into: buffer, frameCount: AVAudioFrameCount(count)) == AVAudioFrameCount(count))
+        #expect(source.framePosition == start + AVAudioFramePosition(count))
+
+        let got = try #require(buffer.floatChannelData)[0]
+        let want = try #require(expected.floatChannelData)[0] + Int(start)
+        let difference = (0 ..< count).map { abs(got[$0] - want[$0]) }.max() ?? .infinity
+        #expect(difference < 0.0001)
+    }
+
     @Test func oggIsDecodedThroughLibsndfile() async throws {
         #expect(try await TrackPCMSource.source(for: resources.tabla_ogg, audioTrack: nil) is SndFilePCMSource)
         #expect(try await TrackPCMSource.source(for: resources.sine_opus, audioTrack: nil) is SndFilePCMSource)
