@@ -46,6 +46,34 @@ class AudioEditRendererTests: BinTestCase {
         return (0 ..< Int(buffer.frameLength)).map { data[0][$0] }
     }
 
+    // MARK: - Ogg input
+
+    /// `AVAudioFile` seeks late in Vorbis, so a trim read through it starts after its in point.
+    @Test func renderTrimsAnOggSourceOnTheExactFrame() async throws {
+        let source = TestBundleResources.shared.tabla_ogg
+        let output = bin.appending(component: "\(#function).wav", directoryHint: .notDirectory)
+
+        try await AudioEditRenderer(
+            sourceURL: source,
+            edit: AudioEditDescription(trim: TrimDescription(inPoint: 1, outPoint: 2)),
+            outputURL: output,
+            metadataCopyScheme: .ignore
+        ).render()
+
+        let decoder = try VorbisPCMSource(url: source)
+        let frames: AVAudioFrameCount = 96000
+        let whole = try #require(AVAudioPCMBuffer(pcmFormat: decoder.processingFormat, frameCapacity: frames))
+        try #require(decoder.readNextChunk(into: whole, frameCount: frames) == frames)
+        let expected = try #require(whole.floatChannelData)[0]
+
+        let rendered = try readSamples(from: output)
+        try #require(rendered.count == 48000)
+
+        // A trim's edges carry a short fade, so the samples between them are compared.
+        let difference = (2000 ..< 46000).map { abs(rendered[$0] - expected[48000 + $0]) }.max() ?? .infinity
+        #expect(difference < 0.0001)
+    }
+
     // MARK: - Matroska input
 
     /// `AVAudioFile` throws `'fmt?'` on a Matroska container, so a pending edit on one has to render

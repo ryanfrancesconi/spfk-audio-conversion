@@ -87,10 +87,12 @@ public actor AudioEditRenderer {
             if didStartAccess { sourceURL.stopAccessingSecurityScopedResource() }
         }
 
-        // Matroska is opaque to AVAudioFile, which throws `'fmt?'` on one. It decodes through the
-        // same reader the conversion path uses.
-        if AudioFileType(pathExtension: sourceURL.pathExtension)?.isMatroska == true {
-            let decoder = try MatroskaAudioDecoder(url: sourceURL, audioTrack: audioTrack)
+        let fileType = AudioFileType(pathExtension: sourceURL.pathExtension)
+
+        // AVAudioFile throws `'fmt?'` on Matroska, and does not seek Ogg to the exact frame.
+        if fileType?.isMatroska == true || fileType == .ogg || fileType == .opus,
+           let decoder = try await TrackPCMSource.source(for: sourceURL, audioTrack: audioTrack)
+        {
             let fileFormat = decoder.processingFormat
             let processed = try await processEdit(readWindow(from: decoder), fileFormat: fileFormat, writingTo: resolvedOutput)
             return try await finish(processed, fileFormat: fileFormat, to: resolvedOutput)
@@ -101,7 +103,7 @@ public actor AudioEditRenderer {
         // and no writer in this app or in AVFoundation produces MXF. Refused with a reason rather
         // than left to `AVAudioFile`, which throws a bare `'fmt?'` the user sees as a failed save
         // with no cause.
-        if AudioFileType(pathExtension: sourceURL.pathExtension) == .mxf {
+        if fileType == .mxf {
             throw NSError(
                 description: "Audio edits cannot be rendered into \(sourceURL.lastPathComponent): MXF cannot be written"
             )
