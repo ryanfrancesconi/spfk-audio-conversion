@@ -242,4 +242,89 @@ struct AVAssetReaderPCMSourceTests {
 
         #expect(samples.isEmpty)
     }
+
+    /// A block buffer may hold its bytes in separate pieces, and a pointer to it covers only the first.
+    @Test func readsASampleBufferSplitAcrossBlocks() throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
+        let frameCount = 512
+        let interleaved = (0 ..< frameCount * 2).map { Float($0) }
+        let sampleBuffer = try splitSampleBuffer(interleaved, frameCount: frameCount)
+
+        let buffer = try #require(AVAssetReaderPCMSource.pcmBuffer(from: sampleBuffer, format: format))
+        let channels = try #require(buffer.floatChannelData)
+        let left = Array(UnsafeBufferPointer(start: channels[0], count: frameCount))
+        let right = Array(UnsafeBufferPointer(start: channels[1], count: frameCount))
+
+        #expect(Int(buffer.frameLength) == frameCount)
+        #expect(left == stride(from: 0, to: interleaved.count, by: 2).map { interleaved[$0] })
+        #expect(right == stride(from: 1, to: interleaved.count, by: 2).map { interleaved[$0] })
+    }
+
+    /// Interleaved stereo at 44.1 kHz, its bytes in two halves with a gap of zeros between them in memory.
+    private func splitSampleBuffer(_ samples: [Float], frameCount: Int) throws -> CMSampleBuffer {
+        let half = samples.count / 2
+        let halfByteCount = half * MemoryLayout<Float>.size
+        let spaced = samples[..<half] + [Float](repeating: 0, count: half) + samples[half...]
+
+        var backingBlock: CMBlockBuffer?
+        CMBlockBufferCreateWithMemoryBlock(
+            allocator: nil,
+            memoryBlock: nil,
+            blockLength: halfByteCount * 3,
+            blockAllocator: nil,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: halfByteCount * 3,
+            flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &backingBlock
+        )
+        let backing = try #require(backingBlock)
+
+        let replaced = Array(spaced).withUnsafeBytes { bytes in
+            bytes.baseAddress.map {
+                CMBlockBufferReplaceDataBytes(
+                    with: $0,
+                    blockBuffer: backing,
+                    offsetIntoDestination: 0,
+                    dataLength: bytes.count
+                )
+            }
+        }
+        try #require(replaced == noErr)
+
+        var emptyBlock: CMBlockBuffer?
+        CMBlockBufferCreateEmpty(allocator: nil, capacity: 2, flags: 0, blockBufferOut: &emptyBlock)
+        let block = try #require(emptyBlock)
+
+        for offset in [0, halfByteCount * 2] {
+            let status = CMBlockBufferAppendBufferReference(
+                block,
+                targetBBuf: backing,
+                offsetToData: offset,
+                dataLength: halfByteCount,
+                flags: 0
+            )
+            try #require(status == noErr)
+        }
+
+        let interleaved = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 44100,
+            channels: 2,
+            interleaved: true
+        ))
+
+        var sampleBuffer: CMSampleBuffer?
+        CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: nil,
+            dataBuffer: block,
+            formatDescription: interleaved.formatDescription,
+            sampleCount: frameCount,
+            presentationTimeStamp: .zero,
+            packetDescriptions: nil,
+            sampleBufferOut: &sampleBuffer
+        )
+
+        return try #require(sampleBuffer)
+    }
 }

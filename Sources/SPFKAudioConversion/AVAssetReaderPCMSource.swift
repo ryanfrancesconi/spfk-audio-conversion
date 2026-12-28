@@ -226,40 +226,43 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
     }
 
     /// Deinterleaves one sample buffer into the processing format.
-    private static func pcmBuffer(
+    static func pcmBuffer(
         from sampleBuffer: CMSampleBuffer,
         format: AVAudioFormat
     ) -> AVAudioPCMBuffer? {
         let frameCount = CMSampleBufferGetNumSamples(sampleBuffer)
 
         guard frameCount > 0,
-              let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer),
+              let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer).flatMap(contiguous),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)),
               let channelData = buffer.floatChannelData
         else {
             return nil
         }
 
-        var lengthAtOffset = 0
+        let channelCount = Int(format.channelCount)
         var totalLength = 0
         var dataPointer: UnsafeMutablePointer<Int8>?
 
         guard CMBlockBufferGetDataPointer(
             blockBuffer,
             atOffset: 0,
-            lengthAtOffsetOut: &lengthAtOffset,
+            lengthAtOffsetOut: nil,
             totalLengthOut: &totalLength,
             dataPointerOut: &dataPointer
-        ) == noErr, let dataPointer else {
+        ) == noErr,
+            let dataPointer,
+            totalLength >= frameCount * channelCount * MemoryLayout<Float>.size
+        else {
             return nil
         }
 
-        let channelCount = Int(format.channelCount)
-
-        dataPointer.withMemoryRebound(to: Float.self, capacity: frameCount * channelCount) { source in
-            for channel in 0 ..< channelCount {
-                for frame in 0 ..< frameCount {
-                    channelData[channel][frame] = source[frame * channelCount + channel]
+        withExtendedLifetime(blockBuffer) {
+            dataPointer.withMemoryRebound(to: Float.self, capacity: frameCount * channelCount) { source in
+                for channel in 0 ..< channelCount {
+                    for frame in 0 ..< frameCount {
+                        channelData[channel][frame] = source[frame * channelCount + channel]
+                    }
                 }
             }
         }
@@ -267,6 +270,30 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
         buffer.frameLength = AVAudioFrameCount(frameCount)
 
         return buffer
+    }
+
+    /// `blockBuffer` itself when its bytes are in one piece, otherwise a copy that is.
+    private static func contiguous(_ blockBuffer: CMBlockBuffer) -> CMBlockBuffer? {
+        let length = CMBlockBufferGetDataLength(blockBuffer)
+
+        guard CMBlockBufferIsRangeContiguous(blockBuffer, atOffset: 0, length: length) == false else {
+            return blockBuffer
+        }
+
+        var copy: CMBlockBuffer?
+
+        let status = CMBlockBufferCreateContiguous(
+            allocator: nil,
+            sourceBuffer: blockBuffer,
+            blockAllocator: nil,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: length,
+            flags: 0,
+            blockBufferOut: &copy
+        )
+
+        return status == noErr ? copy : nil
     }
 
     /// The buffer to read from next, decoding another once the held one is spent.
