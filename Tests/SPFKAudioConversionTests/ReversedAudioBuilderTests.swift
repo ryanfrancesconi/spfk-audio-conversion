@@ -77,6 +77,29 @@ final class ReversedAudioBuilderTests: BinTestCase {
         }
     }
 
+    /// The forward copy is 32-bit float whatever the source, which one read of a mono file returns
+    /// short.
+    @Test func aMonoFileIsReversed() async throws {
+        deleteBinOnExit = true
+        let frameCount = 1_323_000
+        let source = bin.appendingPathComponent("mono.wav")
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)))
+        let data = try #require(buffer.floatChannelData)
+        for frame in 0 ..< frameCount { data[0][frame] = Float(frame) / Float(1 << 21) }
+        buffer.frameLength = buffer.frameCapacity
+        try AVAudioFile(forWriting: source, settings: format.settings).write(from: buffer)
+
+        let destination = bin.appendingPathComponent("mono.reversed.caf")
+        let result = try await ReversedAudioBuilder.build(source: source, audioTrack: nil, into: destination)
+        #expect(result.frameCount == frameCount)
+
+        let output = try AVAudioFile(forReading: destination).toAVAudioPCMBuffer()
+        try #require(output.frameLength == AVAudioFrameCount(frameCount))
+        let reversed = try #require(output.floatChannelData)[0]
+        #expect((0 ..< frameCount).first { reversed[$0] != Float(frameCount - 1 - $0) / Float(1 << 21) } == nil)
+    }
+
     @Test func chunkedEqualsWholeAtALengthThatIsNotAMultiple() async throws {
         deleteBinOnExit = true
         let source = TestBundleResources.shared.tabla_wav

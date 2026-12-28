@@ -141,7 +141,7 @@ public enum ReversedAudioBuilder {
 
             try ExceptionTrap.withThrowing {
                 input.framePosition = AVAudioFramePosition(position)
-                try input.read(into: chunk, frameCount: AVAudioFrameCount(frames))
+                try input.readAll(into: chunk, frameCount: AVAudioFrameCount(frames))
             }
 
             guard Int(chunk.frameLength) == frames else {
