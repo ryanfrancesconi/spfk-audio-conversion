@@ -69,7 +69,7 @@ public actor SegmentDivider {
 
         let gains: [Float]
         if options.normalizeEach {
-            gains = try computePeakGains()
+            gains = try await computePeakGains()
         } else {
             gains = [Float](repeating: 1.0, count: segments.count)
         }
@@ -192,34 +192,44 @@ public actor SegmentDivider {
 
     /// Reads the source file once and computes the peak-normalizing gain for each segment.
     /// Gains are capped at 10× (~20 dB) to prevent runaway boost on near-silent segments.
-    private func computePeakGains() throws -> [Float] {
-        let file = try AVAudioFile(forReading: sourceURL)
-        let sampleRate = file.processingFormat.sampleRate
-        let totalFrames = file.length
+    private func computePeakGains() async throws -> [Float] {
+        let source = try await TrackPCMSource.reader(for: sourceURL, audioTrack: nil)
+        let sampleRate = source.processingFormat.sampleRate
+        let totalFrames = source.totalFrameCount
 
-        return try segments.map { segment in
+        guard let chunk = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: AudioEditRenderer.decodeChunkFrames) else {
+            throw NSError(description: "Failed to allocate PCM buffer for \(sourceURL.lastPathComponent)")
+        }
+
+        var gains: [Float] = []
+
+        for segment in segments {
             let startFrame = AVAudioFramePosition(segment.inPoint * sampleRate)
             let endFrame: AVAudioFramePosition = segment.outPoint > 0
                 ? min(AVAudioFramePosition(segment.outPoint * sampleRate), totalFrames)
                 : totalFrames
 
-            let frameCount = max(0, endFrame - startFrame)
-            guard frameCount > 0 else { return 1.0 }
+            var remaining = max(0, endFrame - startFrame)
+            var peak: Float = 0
 
-            file.framePosition = startFrame
+            if remaining > 0 {
+                try await source.seek(toFrame: startFrame)
+            }
 
-            let capacity = try AVAudioFrameCount.checked(frameCount, for: sourceURL)
+            while remaining > 0 {
+                try Task.checkCancellation()
 
-            guard let buffer = AVAudioPCMBuffer(
-                pcmFormat: file.processingFormat,
-                frameCapacity: capacity
-            ) else { return 1.0 }
+                let wanted = AVAudioFrameCount(min(remaining, AVAudioFramePosition(chunk.frameCapacity)))
+                let read = try await source.readNextChunk(into: chunk, frameCount: wanted)
+                guard read > 0 else { break }
 
-            try file.readAll(into: buffer, frameCount: capacity)
+                peak = try max(peak, chunk.peak().amplitude)
+                remaining -= AVAudioFramePosition(read)
+            }
 
-            let peakAmplitude = (try? buffer.peak())?.amplitude ?? 0
-            guard peakAmplitude > 0.001 else { return 1.0 }
-            return min(1.0 / peakAmplitude, 10.0)
+            gains.append(peak > 0.001 ? min(1.0 / peak, 10.0) : 1.0)
         }
+
+        return gains
     }
 }

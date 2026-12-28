@@ -143,6 +143,30 @@ class SegmentDividerTests: BinTestCase {
         #expect(abs(body - 0.2) < 0.001)
     }
 
+    /// `AVAudioFile` does not open Matroska.
+    @Test("normalizeEach brings each segment of a Matroska file to full scale")
+    func normalizeEachReadsMatroska() async throws {
+        var options = SegmentDividerOptions()
+        options.normalizeEach = true
+        options.outputFormat = .wav
+
+        let divider = SegmentDivider(
+            sourceURL: TestBundleResources.shared.tabla_pcm_mka,
+            segments: [TrimDescription(inPoint: 0.5, outPoint: 1), TrimDescription(inPoint: 2, outPoint: 2.5)],
+            outputDirectory: bin,
+            options: options
+        )
+        let outputs = try await divider.divide()
+        try #require(outputs.count == 2)
+
+        for output in outputs {
+            let file = try AVAudioFile(forReading: output)
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+            try file.read(into: buffer)
+            #expect(try abs(buffer.peak().amplitude - 1) < 0.001)
+        }
+    }
+
     @Test("normalizeEach returns unity gain for near-silent segment without crashing")
     func normalizeEachSilentSegment() async throws {
         let (url, _) = try AudioTestFile.make(segments: [(44100, 0.0)])

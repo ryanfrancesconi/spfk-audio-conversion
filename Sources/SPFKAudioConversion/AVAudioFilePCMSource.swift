@@ -54,13 +54,12 @@ public final class AVAudioFilePCMSource: SeekablePCMSource, @unchecked Sendable 
 }
 
 extension TrackPCMSource {
-    /// A front-to-back reader for `audioTrack` of `url`: its decoder, or the ordinary file read
-    /// when it needs none.
+    /// A reader for `audioTrack` of `url`: its decoder, or the ordinary file read when it needs none.
     public static func reader(
         for url: URL,
         audioTrack: AudioTrackDescription.ID?,
         admission: BlockingCallAdmission = .limited
-    ) async throws -> any SequentialPCMSource {
+    ) async throws -> any SeekablePCMSource {
         if let source = try await source(for: url, audioTrack: audioTrack, admission: admission) {
             return source
         }
