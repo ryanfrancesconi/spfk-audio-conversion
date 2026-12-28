@@ -92,10 +92,19 @@ struct AVAssetReaderPCMSourceConcurrencyTests {
 
     /// libsndfile reads inline, with no admission.
     @Test func moreSndFileReadsThanCoresAllFinish() async throws {
-        let url = TestBundleResources.shared.surround_vorbis_ogg
+        let url = TestBundleResources.shared.surround_opus_opus
 
         try await expectAllRead(readConcurrently("SndFilePCMSource") {
             try SndFilePCMSource(url: url)
+        })
+    }
+
+    /// libvorbisfile reads inline, with no admission.
+    @Test func moreVorbisReadsThanCoresAllFinish() async throws {
+        let url = TestBundleResources.shared.surround_vorbis_ogg
+
+        try await expectAllRead(readConcurrently("VorbisPCMSource", seeksFirst: true) {
+            try VorbisPCMSource(url: url)
         })
     }
 }

@@ -7,8 +7,8 @@ import SPFKAudioBase
 import SPFKAudioConverterC
 import SPFKBase
 
-/// Decodes Ogg Vorbis and Ogg Opus through libsndfile, which neither `ExtAudioFile` nor
-/// `AVAsset` opens.
+/// Decodes Ogg Opus through libsndfile, whose Opus seeks land on the frame asked for. Its Vorbis
+/// seeks do not, so ``VorbisPCMSource`` reads those.
 ///
 /// `@unchecked Sendable` on the same terms as `MatroskaAudioDecoder`: it holds a position in a file,
 /// so one consumer may drive it and no more.
@@ -31,20 +31,13 @@ public final class SndFilePCMSource: @unchecked Sendable {
               let format = AVAudioFormat.pcmProcessingFormat(
                   sampleRate: reader.sampleRate,
                   channelCount: AVAudioChannelCount(reader.channelCount),
-                  layoutTag: Self.layoutTag(channelCount: Int(reader.channelCount))
+                  layoutTag: OggChannelLayout.tag(channelCount: Int(reader.channelCount))
               )
         else {
             throw NSError(description: "\(url.lastPathComponent) has no audio channels")
         }
 
         processingFormat = format
-    }
-
-    /// libsndfile passes Vorbis channel order through and reports no channel map, so the output is
-    /// labeled with the layout Core Audio gives the same files. Only 5.1 has been measured; other
-    /// counts are discrete.
-    private static func layoutTag(channelCount: Int) -> AudioChannelLayoutTag? {
-        channelCount == 6 ? kAudioChannelLayoutTag_Ogg_5_1 : nil
     }
 }
 

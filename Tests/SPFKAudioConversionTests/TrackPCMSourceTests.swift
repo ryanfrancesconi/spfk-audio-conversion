@@ -104,8 +104,8 @@ struct TrackPCMSourceTests {
         #expect(difference < 0.0001)
     }
 
-    @Test func oggIsDecodedThroughLibsndfile() async throws {
-        #expect(try await TrackPCMSource.source(for: resources.tabla_ogg, audioTrack: nil) is SndFilePCMSource)
+    @Test func vorbisIsDecodedThroughLibvorbisfileAndOpusThroughLibsndfile() async throws {
+        #expect(try await TrackPCMSource.source(for: resources.tabla_ogg, audioTrack: nil) is VorbisPCMSource)
         #expect(try await TrackPCMSource.source(for: resources.sine_opus, audioTrack: nil) is SndFilePCMSource)
     }
 }

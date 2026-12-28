@@ -117,11 +117,14 @@ struct SurroundPCMSourceTests {
         #expect(decoder.processingFormat == AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
     }
 
-    // MARK: - libsndfile
+    // MARK: - Ogg
 
-    @Test(arguments: [TestBundleResources.shared.surround_vorbis_ogg, TestBundleResources.shared.surround_opus_opus])
-    func sndFileSourceDeliversEveryChannel(url: URL) async throws {
-        try await Self.expectTonesByLabel(SndFilePCMSource(url: url))
+    @Test func sndFileSourceDeliversEveryChannel() async throws {
+        try await Self.expectTonesByLabel(SndFilePCMSource(url: TestBundleResources.shared.surround_opus_opus))
+    }
+
+    @Test func vorbisSourceDeliversEveryChannel() async throws {
+        try await Self.expectTonesByLabel(VorbisPCMSource(url: TestBundleResources.shared.surround_vorbis_ogg))
     }
 
     // MARK: - AVAssetReader
