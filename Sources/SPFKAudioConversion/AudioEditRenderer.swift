@@ -248,7 +248,7 @@ public actor AudioEditRenderer {
         let sourceFormatID = fileFormat.settings[AVFormatIDKey] as? UInt32 ?? kAudioFormatLinearPCM
 
         if outputType?.isPCM == true, sourceFormatID != kAudioFormatLinearPCM {
-            return [
+            var settings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatLinearPCM,
                 AVSampleRateKey: buffer.sampleRate,
                 AVNumberOfChannelsKey: Int(buffer.channelCount),
@@ -256,6 +256,10 @@ public actor AudioEditRenderer {
                 AVLinearPCMIsFloatKey: true,
                 AVLinearPCMIsBigEndianKey: false,
             ]
+
+            settings[AVChannelLayoutKey] = buffer.settings[AVChannelLayoutKey]
+
+            return settings
         }
 
         var settings = fileFormat.settings

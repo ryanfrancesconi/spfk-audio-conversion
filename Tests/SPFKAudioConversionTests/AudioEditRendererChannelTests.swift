@@ -62,6 +62,26 @@ class AudioEditRendererChannelTests: BinTestCase {
         #expect(try read(out).frameLength > 0)
     }
 
+    /// A conversion with a pending edit renders its compressed source to WAV first.
+    @Test func compressedSurroundRenderedToWAVKeepsItsLayout() async throws {
+        let surround = TestBundleResources.shared.tabla_6_channel
+        let source = bin.appending(component: "surround.flac", directoryHint: .notDirectory)
+        try await AudioFormatConverter(
+            inputURL: surround,
+            outputURL: source,
+            options: AudioFormatConverterOptions(format: .flac)
+        ).start()
+
+        let expected = try #require(AVAudioFile(forReading: source).fileFormat.channelLayout)
+        try #require(expected.layoutTag != kAudioChannelLayoutTag_DiscreteInOrder | 6)
+
+        let out = bin.appending(component: "rendered.wav", directoryHint: .notDirectory)
+        let edit = AudioEditDescription(normalize: NormalizeDescription(gain: 0.5))
+        try await AudioEditRenderer(sourceURL: source, edit: edit, outputURL: out).render()
+
+        #expect(try AVAudioFile(forReading: out).fileFormat.channelLayout?.layoutTag == expected.layoutTag)
+    }
+
     // MARK: - Ceiling
 
     /// A swap is the channel operation; the normalize gain is what drives the peaks over.
