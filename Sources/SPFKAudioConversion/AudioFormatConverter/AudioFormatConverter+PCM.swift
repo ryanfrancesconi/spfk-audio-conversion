@@ -144,13 +144,17 @@ extension AudioFormatConverter {
         // container's identity, and `format` above still decides the sample layout.
         let writerFileType = format == kAudioFileWAVEType ? kAudioFileRF64Type : format
 
-        status = ExtAudioFileCreateWithURL(
-            outputURL as CFURL,
-            writerFileType,
-            &outputDescription,
-            nil,
-            AudioFileFlags.eraseFile.rawValue, // overwrite old file if present
-            &outputFile
+        // A layout cannot describe a different channel count.
+        let layout = outputDescription.mChannelsPerFrame == inputDescription.mChannelsPerFrame
+            ? Self.channelLayoutData(of: strongInputFile)
+            : nil
+
+        status = Self.createFile(
+            at: outputURL,
+            type: writerFileType,
+            description: outputDescription,
+            layout: layout,
+            file: &outputFile
         )
 
         if status != noErr {
@@ -271,6 +275,51 @@ extension AudioFormatConverter {
 }
 
 extension AudioFormatConverter {
+    /// The channel layout `file` states, or `nil` when it has none.
+    ///
+    /// Kept as bytes, since a layout's length varies with the channels it describes.
+    static func channelLayoutData(of file: ExtAudioFileRef) -> Data? {
+        var size: UInt32 = 0
+
+        guard ExtAudioFileGetPropertyInfo(file, kExtAudioFileProperty_FileChannelLayout, &size, nil) == noErr,
+              size > 0
+        else { return nil }
+
+        // A layout named by its tag is shorter than `AudioChannelLayout`, which has room for one description.
+        var data = Data(count: max(Int(size), MemoryLayout<AudioChannelLayout>.size))
+
+        let status = data.withUnsafeMutableBytes { bytes in
+            bytes.baseAddress.map {
+                ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileChannelLayout, &size, $0)
+            }
+        }
+
+        return status == noErr ? data : nil
+    }
+
+    /// Creates `file` at `url`, replacing any file already there.
+    ///
+    /// - Parameter layout: The bytes of an `AudioChannelLayout`, as ``channelLayoutData(of:)`` returns them.
+    private static func createFile(
+        at url: URL,
+        type: AudioFileTypeID,
+        description: AudioStreamBasicDescription,
+        layout: Data?,
+        file: inout ExtAudioFileRef?
+    ) -> OSStatus {
+        var description = description
+        let flags = AudioFileFlags.eraseFile.rawValue
+
+        guard let layout else {
+            return ExtAudioFileCreateWithURL(url as CFURL, type, &description, nil, flags, &file)
+        }
+
+        return layout.withUnsafeBytes {
+            let layout = $0.baseAddress?.assumingMemoryBound(to: AudioChannelLayout.self)
+            return ExtAudioFileCreateWithURL(url as CFURL, type, &description, layout, flags, &file)
+        }
+    }
+
     /// Estimates the size in bytes of the PCM the conversion will write.
     ///
     /// Frame count is scaled by the sample-rate ratio, so a resample is accounted for. Returns 0

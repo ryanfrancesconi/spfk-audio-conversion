@@ -52,6 +52,48 @@ class MultichannelConversionTests: BinTestCase {
         #expect(try AVAudioFile(forReading: output).fileFormat.channelCount == 6)
     }
 
+    // MARK: - Channel layout
+
+    /// 24-bit, since a WAV output at the source's own settings is copied rather than converted.
+    @Test(arguments: [AudioFileType.caf, .wav, .aiff])
+    func surroundToPCMKeepsItsLabelsAndChannelOrder(format: AudioFileType) async throws {
+        let input = try makeSurroundWAV()
+        let output = bin.appending(component: "\(#function).\(format.pathExtension)", directoryHint: .notDirectory)
+
+        var options = AudioFormatConverterOptions(format: format)
+        options.bitsPerChannel = 24
+
+        try await AudioFormatConverter(inputURL: input, outputURL: output, options: options).start()
+
+        let expected = try SurroundPCMSourceTests.labels(of: AVAudioFile(forReading: input).fileFormat)
+        try #require(expected.count == Self.surroundTones.count)
+        #expect(try SurroundPCMSourceTests.labels(of: AVAudioFile(forReading: output).fileFormat) == expected)
+
+        let (samples, sampleRate) = try Self.channels(of: output)
+        try #require(samples.count == Self.surroundTones.count)
+
+        for (channel, hz) in Self.surroundTones.enumerated() {
+            #expect(Self.toneLevel(samples[channel], hz: hz, sampleRate: sampleRate) > 0.1, "channel \(channel)")
+        }
+    }
+
+    @Test func sixChannelSourceWithoutALayoutToCAF() async throws {
+        let input = bin.appending(component: "plain6.wav", directoryHint: .notDirectory)
+        try Self.writePlainWAV(to: input, channels: 6, sampleRate: 44100, frames: 44100)
+
+        let output = bin.appending(component: "\(#function).caf", directoryHint: .notDirectory)
+
+        try await AudioFormatConverter(
+            inputURL: input,
+            outputURL: output,
+            options: AudioFormatConverterOptions(format: .caf)
+        ).start()
+
+        let file = try AVAudioFile(forReading: output)
+        #expect(file.fileFormat.channelCount == 6)
+        #expect(try file.length == AVAudioFile(forReading: input).length)
+    }
+
     // MARK: - Fewer output channels than input
 
     /// One tone per channel of a 5.1 file, in `kAudioChannelLayoutTag_MPEG_5_1_A` order:
