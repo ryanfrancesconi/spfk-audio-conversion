@@ -26,15 +26,15 @@ extension AudioFormatConverter {
 
         let outputType = AudioFileType(pathExtension: source.output.pathExtension)
 
-        // Skip formats with no metadata support (e.g. CAF)
         guard let outputType, AudioFileType.metadataTypes.contains(outputType) else { return }
 
         let inputType = AudioFileType(pathExtension: source.input.pathExtension)
 
         if scheme.includesText {
             copyTags()
-            copyBEXT(inputType: inputType, outputType: outputType)
+            // A CAF keeps its BEXT within its iXML, which writing the iXML replaces.
             copyIXML(inputType: inputType, outputType: outputType)
+            copyBEXT(inputType: inputType, outputType: outputType)
         }
 
         if scheme.includesMarkers {
@@ -58,14 +58,12 @@ extension AudioFormatConverter {
         }
     }
 
-    // MARK: - BEXT (WAV or FLAC)
+    // MARK: - BEXT
 
     private func copyBEXT(inputType: AudioFileType?, outputType: AudioFileType) {
-        guard let inputType, [AudioFileType.wav, .flac].contains(inputType),
-              [AudioFileType.wav, .flac].contains(outputType)
+        guard let inputType, inputType.supportsBEXT, outputType.supportsBEXT,
+              let bext = ProductionChunks.readBEXT(from: source.input, fileType: inputType)
         else { return }
-
-        guard let bext = ProductionChunks.readBEXT(from: source.input, fileType: inputType) else { return }
 
         do {
             try ProductionChunks.writeBEXT(bext, to: source.output, fileType: outputType)
@@ -75,14 +73,12 @@ extension AudioFormatConverter {
         }
     }
 
-    // MARK: - iXML (WAV or FLAC)
+    // MARK: - iXML
 
     private func copyIXML(inputType: AudioFileType?, outputType: AudioFileType) {
-        guard let inputType, [AudioFileType.wav, .flac].contains(inputType),
-              [AudioFileType.wav, .flac].contains(outputType)
+        guard let inputType, inputType.supportsIXML, outputType.supportsIXML,
+              let ixml = ProductionChunks.readIXML(from: source.input, fileType: inputType)
         else { return }
-
-        guard let ixml = ProductionChunks.readIXML(from: source.input, fileType: inputType) else { return }
 
         do {
             try ProductionChunks.writeIXML(ixml, to: source.output, fileType: outputType)

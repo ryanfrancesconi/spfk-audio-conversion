@@ -236,6 +236,38 @@ class MetadataCopyTests: BinTestCase {
         #expect(output.tagNames.contains("Keeper"))
     }
 
+    /// The iXML has no `<BEXT>`, where a CAF keeps its BEXT, so each has to survive the other's write.
+    @Test func bextAndIXMLReachACAFOutput() async throws {
+        let input = try copyToBin(url: TestBundleResources.shared.cowbell_bext_wav)
+        let bext = try #require(ProductionChunks.readBEXT(from: input, fileType: .wav))
+        try ProductionChunks.writeIXML(Self.projectIXML, to: input, fileType: .wav)
+
+        let output = try await convert(input: input, outputExtension: "caf")
+
+        let copied = try #require(ProductionChunks.readBEXT(from: output, fileType: .caf))
+        #expect(copied.originator == bext.originator)
+        #expect(copied.sequenceDescription == bext.sequenceDescription)
+        #expect(ProductionChunks.readIXML(from: output, fileType: .caf)?.contains("<PROJECT>Forest</PROJECT>") == true)
+    }
+
+    @Test(arguments: [AudioFileType.wav, .flac])
+    func bextAndIXMLLeaveACAFInput(format: AudioFileType) async throws {
+        let input = try copyToBin(url: TestBundleResources.shared.tabla_caf)
+        let bext = try #require(ProductionChunks.readBEXT(from: TestBundleResources.shared.cowbell_bext_wav, fileType: .wav))
+        try ProductionChunks.writeIXML(Self.projectIXML, to: input, fileType: .caf)
+        try ProductionChunks.writeBEXT(bext, to: input, fileType: .caf)
+
+        let output = try await convert(input: input, outputExtension: format.pathExtension)
+
+        #expect(ProductionChunks.readBEXT(from: output, fileType: format)?.originator == bext.originator)
+        #expect(ProductionChunks.readIXML(from: output, fileType: format)?.contains("<PROJECT>Forest</PROJECT>") == true)
+    }
+
+    private static let projectIXML = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <BWFXML><IXML_VERSION>1.61</IXML_VERSION><PROJECT>Forest</PROJECT></BWFXML>
+    """
+
     // MARK: - A straight copy honors the scheme
 
     /// A WAV carrying tags, markers, BEXT and a Finder tag, at settings a WAV output would copy

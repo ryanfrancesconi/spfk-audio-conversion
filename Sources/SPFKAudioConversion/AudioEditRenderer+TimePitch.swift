@@ -144,7 +144,7 @@ extension AudioEditRenderer {
         }
 
         guard timePitch.rate != 1,
-              [.wav, .flac].contains(fileType),
+              fileType.supportsIXML,
               let xml = ProductionChunks.readIXML(from: url, fileType: fileType)
         else { return }
 

@@ -179,4 +179,26 @@ class AudioEditRendererTimePitchMetadataTests: BinTestCase {
         let rendered = try IXMLMetadata(xml: #require(ProductionChunks.readIXML(from: output, fileType: .wav)))
         #expect(rendered.userFields?.bpm == "150")
     }
+
+    /// A CAF keeps its BEXT within its iXML, which the rewrite of the BPM must leave there.
+    @Test func aCAFKeepsItsBEXTAndScalesItsIXMLBPM() async throws {
+        let url = try copyToBin(url: TestBundleResources.shared.tabla_caf)
+
+        var ixml = try IXMLMetadata(xml: #require(ProductionChunks.readIXML(from: TestBundleResources.shared.ixml_chunk, fileType: .wav)))
+        var fields = ixml.userFields ?? IXMLUserFields()
+        fields.bpm = "100"
+        ixml.setUserFields(fields)
+        try ProductionChunks.writeIXML(ixml.xml, to: url, fileType: .caf)
+
+        var bext = BEXTDescription()
+        bext.originator = "Recorder"
+        try ProductionChunks.writeBEXT(bext, to: url, fileType: .caf)
+
+        _ = try await render(url, TimePitchDescription(rate: 1.5))
+        let output = try #require(lastOutput)
+
+        let rendered = try IXMLMetadata(xml: #require(ProductionChunks.readIXML(from: output, fileType: .caf)))
+        #expect(rendered.userFields?.bpm == "150")
+        #expect(ProductionChunks.readBEXT(from: output, fileType: .caf)?.originator == "Recorder")
+    }
 }
