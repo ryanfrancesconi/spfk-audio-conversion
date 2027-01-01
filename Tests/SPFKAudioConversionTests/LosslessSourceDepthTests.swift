@@ -51,10 +51,13 @@ class LosslessSourceDepthTests: BinTestCase {
 
     @Test func lessThanOrEqualKeepsA16BitSourceAt16BitsInFLAC() async throws {
         let input = bin.appending(component: "source16.wav", directoryHint: .notDirectory)
+        var sourceOptions = AudioFormatConverterOptions(format: .wav)
+        sourceOptions.bitsPerChannel = 16
+
         try await AudioFormatConverter(
             inputURL: TestBundleResources.shared.tabla_wav,
             outputURL: input,
-            options: AudioFormatConverterOptions(pcmFormat: .wav, bitsPerChannel: 16)
+            options: sourceOptions
         ).start()
 
         let output = bin.appending(component: "\(#function).flac", directoryHint: .notDirectory)

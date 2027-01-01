@@ -73,8 +73,12 @@ class PCMConversionTests: BinTestCase {
         let input = TestBundleResources.shared.tabla_wav
         let output = bin.appending(component: "\(#function).wav", directoryHint: .notDirectory)
 
-        // Parse options from input so they match exactly
-        let options = AudioFormatConverterOptions(url: input)
+        let inputFormat = try AVAudioFile(forReading: input).fileFormat
+
+        var options = AudioFormatConverterOptions(format: .wav)
+        options.sampleRate = inputFormat.sampleRate
+        options.bitsPerChannel = try #require(inputFormat.settings[AVLinearPCMBitDepthKey] as? UInt32)
+        options.channels = inputFormat.channelCount
 
         let converter = AudioFormatConverter(inputURL: input, outputURL: output, options: options)
         try await converter.start()
