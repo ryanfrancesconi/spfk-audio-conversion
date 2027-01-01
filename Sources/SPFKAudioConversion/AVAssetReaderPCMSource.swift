@@ -102,15 +102,20 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
 
         self.track = track
 
-        // The track's own rate and channel count, so nothing is resampled on the way to a waveform.
+        // The rate and channel count the track decodes to, so nothing is resampled on the way to a
+        // waveform. HE-AAC states half its decoded rate, and its second version one channel of two.
         let descriptions = (try? await track.load(.formatDescriptions)) ?? []
 
         guard
             let description = descriptions.first,
+            let trackFormat = await AudioTrackReader.format(of: track),
             let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
             let processingFormat = Self.processingFormat(
-                streamDescription: streamDescription,
-                channelLayout: CMAudioFormatDescriptionGetChannelLayout(description, sizeOut: nil)
+                trackFormat: trackFormat,
+                // The stated layout labels the stated channels only.
+                channelLayout: streamDescription.mChannelsPerFrame == trackFormat.channelCount
+                    ? CMAudioFormatDescriptionGetChannelLayout(description, sizeOut: nil)
+                    : nil
             )
         else {
             throw AVAssetReaderPCMSourceError.unreadable(url)
@@ -122,7 +127,7 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
         let seconds = CMTimeGetSeconds(timeRange.duration)
 
         if seconds.isFinite, seconds > 0 {
-            frameCount = AVAudioFramePosition(seconds * processingFormat.sampleRate)
+            frameCount = trackFormat.frameCount
             readingEnd = timeRange.end + CMTime(value: 1, timescale: 1)
         } else {
             frameCount = 0
@@ -132,15 +137,15 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
         try startReading(atFrame: 0)
     }
 
-    /// The track's own rate, channel count and layout. The reader outputs channels in the track's
+    /// The track's decoded rate, channel count and layout. The reader outputs channels in the track's
     /// order, so its layout labels them.
     private static func processingFormat(
-        streamDescription: AudioStreamBasicDescription,
+        trackFormat: AudioTrackFormat,
         channelLayout: UnsafePointer<AudioChannelLayout>?
     ) -> AVAudioFormat? {
         AVAudioFormat.pcmProcessingFormat(
-            sampleRate: streamDescription.mSampleRate,
-            channelCount: AVAudioChannelCount(streamDescription.mChannelsPerFrame),
+            sampleRate: trackFormat.sampleRate,
+            channelCount: trackFormat.channelCount,
             layout: channelLayout.map { AVAudioChannelLayout(layout: $0) }
         )
     }
