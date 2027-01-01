@@ -12,11 +12,11 @@ import SPFKVideo
 public enum TrackPCMSource {
     /// A decoder for `audioTrack` of `url`, or `nil` when the ordinary file read already gets it.
     ///
-    /// `ExtAudioFile` reads only the first audio track, opens neither Matroska nor MXF, and does not
-    /// seek Ogg to the exact frame. A selection naming the first track, or one the file does not
-    /// carry, is the ordinary read.
+    /// `ExtAudioFile` reads only the first audio track, opens neither Matroska nor MXF, does not
+    /// seek Ogg to the exact frame, and keeps a QuickTime movie open after closing it. A selection
+    /// naming the first track, or one the file does not carry, is the ordinary read.
     ///
-    /// - Parameter admission: how an asset reader's blocking reads are admitted (MXF, a second track).
+    /// - Parameter admission: how an asset reader's blocking reads are admitted (MXF, QuickTime, a second track).
     public static func source(
         for url: URL,
         audioTrack: AudioTrackDescription.ID?,
@@ -34,6 +34,15 @@ public enum TrackPCMSource {
 
         if fileType?.isAVAudioFileReadable == false {
             return try await AVAssetReaderPCMSource(url: url, audioTrack: audioTrack, admission: admission)
+        }
+
+        // Works around a macOS bug (seen on 27.2): once `AVAudioFile` or `ExtAudioFile` has opened a
+        // QuickTime movie, the process keeps it open, up to the last 100, until it quits, and the
+        // movie's disk can't be ejected. `AVAssetReader` closes it, and decodes the same samples.
+        if await AudioTrackReader.quickTimeFormat(of: url) != nil {
+            return try await AVAssetReaderPCMSource(
+                url: url, audioTrack: audioTrack, endsAtDeclaredLength: true, admission: admission
+            )
         }
 
         guard let audioTrack,

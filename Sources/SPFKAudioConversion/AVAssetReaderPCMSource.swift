@@ -68,6 +68,9 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
     /// last partial packet, and some files hold more than they declare, so this is past the declared end.
     private let readingEnd: CMTime
 
+    /// Whether reads stop at ``totalFrameCount``, as `AVAudioFile`'s do.
+    private let endsAtDeclaredLength: Bool
+
     /// How each read and seek is admitted: both block their thread inside `copyNextSampleBuffer`.
     private let admission: BlockingCallAdmission
 
@@ -77,14 +80,18 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
     ///   - audioTrack: which track, or `nil` for the first. An identifier the file does not
     ///     carry falls back to the first rather than throwing - a selection can outlive the file it
     ///     was made against.
+    ///   - endsAtDeclaredLength: stops at the length the track declares. An AAC movie holds about
+    ///     2,100 frames of encoder padding after it, heard as a gap when looped.
     ///   - admission: `.ownThread` for a source a player feeds from, where queueing for a slot is
     ///     an audible dropout.
     public init(
         url: URL,
         audioTrack: AudioTrackDescription.ID? = nil,
+        endsAtDeclaredLength: Bool = false,
         admission: BlockingCallAdmission = .limited
     ) async throws {
         self.url = url
+        self.endsAtDeclaredLength = endsAtDeclaredLength
         self.admission = admission
 
         let asset = AVURLAsset(url: url)
@@ -322,6 +329,11 @@ public final class AVAssetReaderPCMSource: @unchecked Sendable {
 
         let channelCount = Int(processingFormat.channelCount)
         var written: AVAudioFrameCount = 0
+        var frameCount = frameCount
+
+        if endsAtDeclaredLength, self.frameCount > 0 {
+            frameCount = min(frameCount, AVAudioFrameCount(clamping: max(0, self.frameCount - framePosition)))
+        }
 
         while written < frameCount {
             guard let source = try pendingBuffer(), let sourceData = source.floatChannelData else {
